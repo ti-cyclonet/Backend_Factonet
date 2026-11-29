@@ -115,6 +115,9 @@ export class InvoicesService {
         periodoFin: invoice.periodEnd,
         // Qué se cobra cuando no es el plan (adicionales de otras apps)
         concepto: invoice.concept || null,
+        // Numeración con la que salió: si trae resolución DIAN es factura de
+        // venta; si no (o es null, el consecutivo DF de antes), cuenta de cobro.
+        numeracion: invoice.numbering || null,
       };
 
       // Agregar parámetros globales desde el campo JSON
