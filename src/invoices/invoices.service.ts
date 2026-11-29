@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import * as FormData from 'form-data';
 import { authorizaInternalHeaders, billingScope, isClientRole } from '../common/authoriza-internal';
 import { errorDeAuthoriza } from '../common/authoriza-error';
+import { clienteDeFactura } from './cliente-factura';
 
 @Injectable()
 export class InvoicesService {
@@ -81,15 +82,11 @@ export class InvoicesService {
   private mapInvoices(invoices: any[]) {
     return invoices
       .map(invoice => {
-      const basicData = invoice.user?.basicData;
-      const legalEntity = basicData?.legalEntityData;
-      const naturalPerson = basicData?.naturalPersonData;
       const contract = invoice.contract;
 
       const transformed: any = {
         id: invoice.id,
         numero: invoice.code || `INV-${String(invoice.id).padStart(6, '0')}`,
-        cliente: legalEntity?.businessName || invoice.user?.strUserName || 'N/A',
         fechaEmision: invoice.issueDate,
         fechaVencimiento: invoice.expirationDate,
         fechaPago: invoice.paymentDate,
@@ -99,13 +96,8 @@ export class InvoicesService {
         paymentVoucherUrl: invoice.paymentVoucherUrl || null,
         // Rejection reason (if payment was rejected)
         rejectionReason: invoice.rejectionReason || null,
-        // Datos del cliente para la factura
-        clienteNit: basicData?.documentNumber || '',
-        clienteTipoPersona: basicData?.strPersonType || '',
-        clienteEmail: invoice.user?.strUserName || '',
-        clienteContacto: legalEntity?.contactName || (naturalPerson ? `${naturalPerson.firstName || ''} ${naturalPerson.firstSurname || ''}`.trim() : ''),
-        clienteTelefono: legalEntity?.contactPhone || '',
-        clienteEmailContacto: legalEntity?.contactEmail || '',
+        // Datos del cliente para la factura (los que configuró en Datos de facturación)
+        ...clienteDeFactura(invoice.user),
         // Datos del contrato
         contratoCode: contract?.code || '',
         contratoModo: contract?.mode || '',
