@@ -1,3 +1,4 @@
+import { InvoiceNumberingController } from './invoice-numbering.controller';
 import { Module } from '@nestjs/common';
 import { HttpModule } from '@nestjs/axios';
 import { InvoicesController } from './invoices.controller';
@@ -7,7 +8,7 @@ import { PeriodsModule } from '../periods/periods.module';
 
 @Module({
   imports: [HttpModule, PeriodsModule],
-  controllers: [InvoicesController],
+  controllers: [InvoicesController, InvoiceNumberingController],
   providers: [InvoicesService, ActivePeriodInterceptor],
   exports: [InvoicesService]
 })
