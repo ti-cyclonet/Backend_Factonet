@@ -1,8 +1,11 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe, Logger } from '@nestjs/common';
+import { installAuthorizaInternalKey } from './common/authoriza-internal-key';
 
 async function bootstrap() {
+  // Toda llamada a Authoriza lleva la clave interna (Authoriza exige sesión o clave).
+  installAuthorizaInternalKey();
   const app = await NestFactory.create(AppModule);
   const logger = new Logger('Bootstrap');
   
