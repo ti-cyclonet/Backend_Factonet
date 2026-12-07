@@ -110,6 +110,9 @@ export class InvoicesService {
         // Numeración con la que salió: si trae resolución DIAN es factura de
         // venta; si no (o es null, el consecutivo DF de antes), cuenta de cobro.
         numeracion: invoice.numbering || null,
+        // IVA del plan: 'GRAVADO', 'EXCLUIDO' (con su fundamento en notaIva) o null
+        tratamientoIva: invoice.taxTreatment || null,
+        notaIva: invoice.taxNote || null,
       };
 
       // Agregar parámetros globales desde el campo JSON
