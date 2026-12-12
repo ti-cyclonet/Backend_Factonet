@@ -5,6 +5,7 @@ import { AccAccount, AccCompany, AccPeriod, AccThirdParty, AccVoucher, AccVouche
 import { AccountMap, DEFAULT_ACCOUNT_MAP, PUC_BASE, levelOf, natureOf, parentOf } from './puc';
 import { LineInput, Movement, balanceSheet, incomeStatement, resultOf, totals, trialBalance, validateVoucher, vouchersFromInvoice } from './ledger';
 import { authorizaInternalHeaders } from '../common/authoriza-internal';
+import { PartnerLiquidation, idTypeOf, voucherFromPartnerLiquidation } from './partner-commissions';
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
@@ -473,7 +474,60 @@ export class AccountingService implements OnModuleInit, OnModuleDestroy {
       }
     }
     if (created) this.logger.log(`Contabilidad: ${created} asiento(s) automático(s) desde Authoriza`);
-    return { invoices: invoices.length, created, skipped };
+    // Comisiones de los socios comerciales: si falla, las facturas ya quedaron contabilizadas
+    let partners = { created: 0, skipped: [] as string[] };
+    try {
+      partners = await this.syncPartnerLiquidations(c, map, closed, done, user);
+    } catch (e: any) {
+      this.logger.warn(`Comisiones de socios: ${e.message}`);
+    }
+    return { invoices: invoices.length, created: created + partners.created, skipped: [...skipped, ...partners.skipped] };
+  }
+
+  /**
+   * Liquidaciones de los socios comerciales que Authoriza aún no tiene
+   * contabilizadas: causación y, si ya se pagó, el egreso. Idempotente por
+   * sourceKey; a cada una le avisa a Authoriza el comprobante.
+   */
+  private async syncPartnerLiquidations(c: AccCompany, map: any, closed: Set<string>, done: Set<string | null>, user: string) {
+    const res = await fetch(`${this.authorizaUrl}/api/partner-liquidations/internal/pending-accounting`, {
+      headers: authorizaInternalHeaders(), signal: AbortSignal.timeout(30_000),
+    });
+    if (res.status === 404) return { created: 0, skipped: [] }; // Authoriza sin la fase 2 todavía
+    if (!res.ok) throw new Error(`Authoriza no respondió (HTTP ${res.status}).`);
+    const pending: PartnerLiquidation[] = await res.json();
+    let created = 0;
+    const skipped: string[] = [];
+    for (const l of pending) {
+      const draft = voucherFromPartnerLiquidation(l, map);
+      if (!draft) continue;
+      let voucher: AccVoucher | null = null;
+      if (done.has(draft.sourceKey)) {
+        // Ya contabilizado: falta solo el aviso a Authoriza
+        voucher = await this.vouchers.findOne({ where: { companyId: c.id, sourceKey: draft.sourceKey } });
+      } else {
+        if (closed.has(draft.date.slice(0, 7))) { skipped.push(`${draft.description} (${draft.date}: mes cerrado)`); continue; }
+        const tp = await this.saveThirdPartyFor(c.id, {
+          idType: idTypeOf(l.partner.documentType), idNumber: l.partner.documentNumber, name: l.partner.name, email: l.partner.email || undefined,
+        });
+        voucher = await this.insertVoucher(c.id, {
+          type: 'AUT', date: draft.date, description: draft.description, status: 'CONTABILIZADO', sourceKey: draft.sourceKey,
+          lines: draft.lines.map(({ partner, ...line }) => ({ ...line, thirdPartyId: partner ? tp.id : null })),
+        }, user);
+        done.add(draft.sourceKey);
+        created++;
+      }
+      if (voucher) {
+        await fetch(`${this.authorizaUrl}/api/partner-liquidations/internal/${l.id}/accounted`, {
+          method: 'POST',
+          headers: { ...authorizaInternalHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: l.kind, voucher: `AUT-${voucher.number}` }),
+          signal: AbortSignal.timeout(15_000),
+        }).catch((e) => this.logger.warn(`Aviso a Authoriza de ${draft.sourceKey}: ${e.message}`));
+      }
+    }
+    if (created) this.logger.log(`Contabilidad: ${created} asiento(s) de comisiones de socios`);
+    return { created, skipped };
   }
 
   /** Tercero del cliente de una factura (por su usuario de Authoriza). */
