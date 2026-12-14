@@ -59,9 +59,9 @@ export const PUC_BASE: PucAccount[] = [
   A('22', 'Proveedores'),
   A('2205', 'Nacionales'), A('220505', 'Proveedores nacionales', { requiresThirdParty: true }),
   A('23', 'Cuentas por pagar'),
-  A('2335', 'Costos y gastos por pagar'), A('233595', 'Otros costos y gastos por pagar', { requiresThirdParty: true }),
+  A('2335', 'Costos y gastos por pagar'), A('233520', 'Comisiones', { requiresThirdParty: true }), A('233595', 'Otros costos y gastos por pagar', { requiresThirdParty: true }),
   A('2365', 'Retención en la fuente'),
-  A('236525', 'Servicios', { requiresThirdParty: true }), A('236540', 'Compras', { requiresThirdParty: true }),
+  A('236520', 'Comisiones', { requiresThirdParty: true }), A('236525', 'Servicios', { requiresThirdParty: true }), A('236540', 'Compras', { requiresThirdParty: true }),
   A('2367', 'Impuesto a las ventas retenido'), A('236705', 'IVA retenido', { requiresThirdParty: true }),
   A('2368', 'Impuesto de industria y comercio retenido'), A('236805', 'ICA retenido', { requiresThirdParty: true }),
   A('24', 'Impuestos, gravámenes y tasas'),
@@ -97,6 +97,8 @@ export const PUC_BASE: PucAccount[] = [
   A('5235', 'Servicios'),
   A('523525', 'Plataformas en la nube (hosting, almacenamiento)'), A('523550', 'Publicidad y propaganda'),
   A('523595', 'Otros servicios de ventas'),
+  // Comisiones que CycloNet paga a sus socios comerciales
+  A('5295', 'Diversos'), A('529505', 'Comisiones'),
   A('53', 'No operacionales'),
   A('5305', 'Financieros'), A('530505', 'Gastos bancarios'), A('530515', 'Comisiones (pasarelas de pago)'),
   A('530520', 'Intereses'), A('530595', 'Gravamen a los movimientos financieros (4x1000)'),
@@ -123,6 +125,10 @@ export interface AccountMap {
   retencionRenta?: string;
   retencionIva?: string;
   retencionIca?: string;
+  /** Comisiones a los socios comerciales: gasto, cuenta por pagar y retención. */
+  gastoComisiones?: string;
+  comisionesPorPagar?: string;
+  retencionComisiones?: string;
 }
 
 export const DEFAULT_ACCOUNT_MAP: AccountMap = {
@@ -136,4 +142,7 @@ export const DEFAULT_ACCOUNT_MAP: AccountMap = {
   retencionRenta: '236525',
   retencionIva: '236705',
   retencionIca: '236805',
+  gastoComisiones: '529505',
+  comisionesPorPagar: '233520',
+  retencionComisiones: '236520',
 };
