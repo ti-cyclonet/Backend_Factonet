@@ -9,6 +9,7 @@ import { PagosModule } from './pagos/pagos.module';
 import { PeriodsModule } from './periods/periods.module';
 import { ReportsModule } from './reports/reports.module';
 import { AccountingModule } from './accounting/accounting.module';
+import { PartnersModule } from './partners/partners.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { AccountingModule } from './accounting/accounting.module';
     PagosModule,
     PeriodsModule,
     ReportsModule,
+    PartnersModule,
     // Contabilidad: con base de datos propia (FACTONET_DB_*); sin ella responde "no configurada"
     AccountingModule.register(),
   ],
