@@ -51,6 +51,13 @@ describe('InvoicesService', () => {
       }));
     });
 
+    it('la cuota de un plan de pagos llega con su concepto y su paquete', async () => {
+      const cuota = { ...deAuthoriza[0], concept: 'Anticipo del contrato (50 %)', contract: { code: 'CT-2', mode: 'ANNUAL', paymentPlan: { type: 'ADVANCE' }, package: { name: 'INOUT ON-PREMISE' } } };
+      const { servicio } = montar(jest.fn(() => of({ data: [cuota] })));
+      const [f] = await servicio.findAll('t1', 'adminInvoices');
+      expect(f).toEqual(expect.objectContaining({ contratoModo: 'PLAN', concepto: 'Anticipo del contrato (50 %)', paquete: 'INOUT ON-PREMISE' }));
+    });
+
     it('si Authoriza falla responde error (502), no una lista vacía', async () => {
       const { servicio } = montar(jest.fn(() => fallo(500, 'boom')));
       await expect(servicio.findAll('t1', 'adminInvoices')).rejects.toMatchObject({ status: 502 });

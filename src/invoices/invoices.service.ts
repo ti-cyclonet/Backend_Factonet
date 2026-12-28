@@ -100,12 +100,14 @@ export class InvoicesService {
         ...clienteDeFactura(invoice.user),
         // Datos del contrato
         contratoCode: contract?.code || '',
-        contratoModo: contract?.mode || '',
+        // Con plan de pagos la modalidad no aplica: se cobra por cuotas
+        contratoModo: contract?.paymentPlan ? 'PLAN' : contract?.mode || '',
+        paquete: contract?.package?.name || null,
         contratoPrefijo: contract?.codePrefix || '',
         // Periodo de servicio
         periodoInicio: invoice.periodStart,
         periodoFin: invoice.periodEnd,
-        // Qué se cobra cuando no es el plan (adicionales de otras apps)
+        // Qué se cobra cuando no es el plan (adicionales de otras apps) o qué cuota del contrato es
         concepto: invoice.concept || null,
         // Numeración con la que salió: si trae resolución DIAN es factura de
         // venta; si no (o es null, el consecutivo DF de antes), cuenta de cobro.
