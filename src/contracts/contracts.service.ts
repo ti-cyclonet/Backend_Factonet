@@ -5,6 +5,20 @@ import { firstValueFrom } from 'rxjs';
 import { billingScope, isClientRole } from '../common/authoriza-internal';
 import { errorDeAuthoriza } from '../common/authoriza-error';
 
+/** El inicio muestra el primero: el que falta por firmar, luego el activo. */
+const ORDEN_ESTADO = ['PENDING', 'ACTIVE', 'SUSPENDED'];
+
+/** Contratos vigentes del cliente: sin los reemplazados o borrados, y en orden. */
+export function contratosDelCliente<T extends { status?: string; createdAt?: string }>(contracts: T[]): T[] {
+  const orden = (c: T) => {
+    const i = ORDEN_ESTADO.indexOf(String(c.status));
+    return i < 0 ? ORDEN_ESTADO.length : i;
+  };
+  return contracts
+    .filter((c) => c.status !== 'CANCELLED' && c.status !== 'DELETED')
+    .sort((a, b) => orden(a) - orden(b) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
 @Injectable()
 export class ContractsService {
   private readonly logger = new Logger(ContractsService.name);
@@ -19,11 +33,14 @@ export class ContractsService {
   }
 
   async findAll(tenantId?: string, rol?: string, authToken?: string) {
-    // Cliente: solo los contratos de su tenant; admin: todos; otro rol: 403
+    // Cliente: solo los contratos de su cuenta; admin: todos; otro rol: 403.
+    // contracts/user y no contracts/tenant: el tenantId de la sesión ya es el
+    // titular, y contracts/tenant lo cambia por el primer negocio del que
+    // dependa (mostraba el contrato de otra empresa).
     const scope = billingScope(rol, tenantId);
     try {
       const url = 'tenantId' in scope
-        ? `${this.authorizerUrl}/api/contracts/tenant/${scope.tenantId}`
+        ? `${this.authorizerUrl}/api/contracts/user/${scope.tenantId}`
         : `${this.authorizerUrl}/api/contracts?limit=100&offset=0`;
 
       const response = await firstValueFrom(
@@ -36,7 +53,8 @@ export class ContractsService {
       );
       
       const rawData = response.data?.data || response.data || [];
-      const contracts = Array.isArray(rawData) ? rawData : [rawData];
+      const all = Array.isArray(rawData) ? rawData : [rawData];
+      const contracts = 'tenantId' in scope ? contratosDelCliente(all) : all;
 
       // No filtrar para adminFactonet ni adminInvoices (son sus propios datos)
       if (rol === 'adminFactonet' || isClientRole(rol)) {
