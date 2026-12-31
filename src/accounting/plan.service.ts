@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { authorizaInternalHeaders } from '../common/authoriza-internal';
 
 export interface PlanLimits {
@@ -11,6 +11,10 @@ export interface PlanLimits {
   vouchers: number | null;
   /** Facturas de proveedores recibidas al mes (null = sin límite). */
   received: number | null;
+  /** Clientes activos a los que puede cobrar (null = sin límite). */
+  customers: number | null;
+  /** Cobros a sus clientes al mes (null = sin límite). */
+  charges: number | null;
   /** Funciones del plan (fLecturaIA, fCobranza, fConciliacion…). */
   features: Record<string, boolean>;
 }
@@ -30,7 +34,7 @@ export function limitsFromAuthoriza(body: any): PlanLimits {
   };
   const features: Record<string, boolean> = {};
   for (const v of fn.filter((x) => x.limitType === 'feature')) features[v.variableName] = Number(v.maxValue) >= 1;
-  return { active: true, packageName: body?.packageName || null, vouchers: q('nComprobantes'), received: q('nFacturasRecibidas'), features };
+  return { active: true, packageName: body?.packageName || null, vouchers: q('nComprobantes'), received: q('nFacturasRecibidas'), customers: q('nClientesCobro'), charges: q('nCobrosMes'), features };
 }
 
 /**
@@ -53,26 +57,34 @@ export class PlanService {
       const res = await fetch(`${this.authorizaUrl}/api/contracts/tenant/${encodeURIComponent(tenantId)}/limits?application=FactoNet`, {
         headers: authorizaInternalHeaders(), signal: AbortSignal.timeout(10_000),
       });
-      if (res.status === 404) limits = { active: false, packageName: null, vouchers: 0, received: 0, features: {} };
+      if (res.status === 404) limits = { active: false, packageName: null, vouchers: 0, received: 0, customers: 0, charges: 0, features: {} };
       else if (!res.ok) throw new Error(`HTTP ${res.status}`);
       else limits = limitsFromAuthoriza(await res.json());
     } catch (e: any) {
       // Authoriza caído: no bloquear a la empresa por eso; se reintenta en la siguiente consulta.
       this.logger.warn(`No se pudo consultar el plan de ${tenantId}: ${e.message}`);
-      return hit?.limits || { active: true, packageName: null, vouchers: null, received: null, features: {} };
+      return hit?.limits || { active: true, packageName: null, vouchers: null, received: null, customers: null, charges: null, features: {} };
     }
     this.cache.set(tenantId, { at: Date.now(), limits });
     return limits;
   }
 
-  /** Consumo del mes de una empresa: comprobantes (sin los automáticos) y facturas recibidas. */
-  async usage(companyId: string): Promise<{ vouchers: number; received: number }> {
+  /** Consumo de una empresa: comprobantes (sin los automáticos), facturas recibidas y cobros del mes, y clientes activos. */
+  async usage(companyId: string): Promise<{ vouchers: number; received: number; customers: number; charges: number }> {
     const from = monthStart();
-    const [[v], [r]] = await Promise.all([
+    const [[v], [r], [k], charges] = await Promise.all([
       this.dataSource.query(`SELECT COUNT(*)::int AS n FROM acc_vouchers WHERE "companyId" = $1 AND type <> 'AUT' AND "createdAt" >= $2`, [companyId, from]),
       this.dataSource.query(`SELECT COUNT(*)::int AS n FROM acc_inbox_documents WHERE "companyId" = $1 AND status NOT IN ('DUPLICADA', 'AVISO', 'RECHAZADA') AND "receivedAt" >= $2`, [companyId, from]),
+      this.dataSource.query(`SELECT COUNT(*)::int AS n FROM col_customers WHERE "companyId" = $1 AND active`, [companyId]),
+      this.chargesThisMonth(companyId),
     ]);
-    return { vouchers: Number(v?.n) || 0, received: Number(r?.n) || 0 };
+    return { vouchers: Number(v?.n) || 0, received: Number(r?.n) || 0, customers: Number(k?.n) || 0, charges };
+  }
+
+  /** Cobros creados este mes (hora de Colombia), sin los anulados. */
+  async chargesThisMonth(companyId: string, m: EntityManager = this.dataSource.manager): Promise<number> {
+    const [r] = await m.query(`SELECT COUNT(*)::int AS n FROM col_receivables WHERE "companyId" = $1 AND status <> 'ANULADA' AND "createdAt" >= ($2::timestamp AT TIME ZONE 'America/Bogota')`, [companyId, monthStart()]);
+    return Number(r?.n) || 0;
   }
 
   /** La empresa necesita un plan activo para usar su contabilidad. */
