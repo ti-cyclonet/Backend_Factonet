@@ -173,3 +173,13 @@ Las empresas que contratan un plan de FactoNet en Authoriza (FACTONET INICIA, PR
 - **Exclusivo de CycloNet:** la sincronización con las facturas de Authoriza (`POST accounting/sync`).
 
 **Prueba de integración:** `ACCOUNTING_TEST_DB=… npx jest src/accounting/empresas.int-spec.ts --testRegex int-spec`
+
+### 💵 Cobranza de las empresas (etapa 1)
+Módulo `src/collections` (`/api/collections`): cada empresa registra sus clientes, lo que les cobra y los pagos que recibe. Usa la misma base y la misma empresa (`acc_companies`) que la contabilidad.
+- **Acceso:** `empresaFactonet` edita y `contadorFactonet` solo consulta. CycloNet no la usa: cobra con las facturas de Authoriza.
+- **Cupos del plan:** `nClientesCobro` (clientes activos; archivar uno libera su cupo) y `nCobrosMes` (cobros creados en el mes, sin los anulados). Si el plan no trae la variable, no hay límite.
+- **Mora:** interés simple diario (tasa mensual / 30) sobre el capital, desde el vencimiento más los días de gracia. Por defecto es 0 %. El pago cubre primero la mora.
+- **Correcciones:** se anula el último pago (el cobro queda como estaba) o un cobro sin pagos, siempre con motivo. Nada se borra.
+- **No contabiliza:** los cobros y los pagos todavía no generan comprobantes.
+
+**Prueba de integración:** `ACCOUNTING_TEST_DB=… npx jest src/collections/collections.int-spec.ts --testRegex int-spec`

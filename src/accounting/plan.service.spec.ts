@@ -8,13 +8,14 @@ describe('Planes de FactoNet para empresas', () => {
       limits: [
         { variableName: 'nComprobantes', maxValue: 150, targetApplication: 'FactoNet', limitType: 'quantity' },
         { variableName: 'nFacturasRecibidas', maxValue: 30, targetApplication: 'FactoNet', limitType: 'quantity' },
+        { variableName: 'nClientesCobro', maxValue: 20, targetApplication: 'FactoNet', limitType: 'quantity' },
         { variableName: 'fLecturaIA', maxValue: 0, targetApplication: 'FactoNet', limitType: 'feature' },
         { variableName: 'fBuzon', maxValue: 1, targetApplication: 'FactoNet', limitType: 'feature' },
         { variableName: 'nVentas', maxValue: 100, targetApplication: 'Inout', limitType: 'quantity' },
       ],
     };
     expect(limitsFromAuthoriza(body)).toEqual({
-      active: true, packageName: 'FACTONET INICIA', vouchers: 150, received: 30, features: { fLecturaIA: false, fBuzon: true },
+      active: true, packageName: 'FACTONET INICIA', vouchers: 150, received: 30, customers: 20, charges: null, features: { fLecturaIA: false, fBuzon: true },
     });
   });
 

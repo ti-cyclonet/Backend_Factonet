@@ -8,6 +8,9 @@ import { PlanService } from './plan.service';
 import { InboxController } from './inbox/inbox.controller';
 import { InboxService } from './inbox/inbox.service';
 import { InboxMailService } from './inbox/inbox-mail.service';
+import { COLLECTION_ENTITIES } from '../collections/entities';
+import { CollectionsController, CollectionsUnavailableController } from '../collections/collections.controller';
+import { CollectionsService } from '../collections/collections.service';
 
 /**
  * Contabilidad: la de CycloNet (administrador de FactoNet) y la de cada empresa
@@ -123,7 +126,7 @@ export function accountingDbConfigured(env: NodeJS.ProcessEnv = process.env): bo
 @Module({})
 export class AccountingModule {
   static register(env: NodeJS.ProcessEnv = process.env): DynamicModule {
-    if (!accountingDbConfigured(env)) return { module: AccountingModule, controllers: [AccountingUnavailableController] };
+    if (!accountingDbConfigured(env)) return { module: AccountingModule, controllers: [AccountingUnavailableController, CollectionsUnavailableController] };
     return {
       module: AccountingModule,
       imports: [
@@ -134,14 +137,15 @@ export class AccountingModule {
           database: env.FACTONET_DB_NAME,
           username: env.FACTONET_DB_USER,
           password: env.FACTONET_DB_PASSWORD,
-          entities: ACCOUNTING_ENTITIES,
+          // Una sola conexión para la base de FactoNet: contabilidad y cobranza
+          entities: [...ACCOUNTING_ENTITIES, ...COLLECTION_ENTITIES],
           synchronize: env.FACTONET_DB_SYNC !== 'false',
           ssl: env.FACTONET_DB_SSL === 'false' ? false : { rejectUnauthorized: false },
         }),
-        TypeOrmModule.forFeature(ACCOUNTING_ENTITIES),
+        TypeOrmModule.forFeature([...ACCOUNTING_ENTITIES, ...COLLECTION_ENTITIES]),
       ],
-      controllers: [InboxController, AccountingController],
-      providers: [AccountingService, PlanService, InboxService, InboxMailService],
+      controllers: [InboxController, AccountingController, CollectionsController],
+      providers: [AccountingService, PlanService, InboxService, InboxMailService, CollectionsService],
     };
   }
 }
