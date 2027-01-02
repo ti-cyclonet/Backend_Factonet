@@ -2,6 +2,7 @@ import { BadRequestException, Body, CanActivate, Controller, ExecutionContext, F
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AccountingService, Scope } from '../accounting/accounting.service';
 import { PlanService } from '../accounting/plan.service';
+import { ContractInput, ContractsService } from './contracts.service';
 import { CollectionsService, CustomerInput, PaymentInput, ReceivableInput } from './collections.service';
 
 /**
@@ -23,7 +24,7 @@ export class CollectionsAccessGuard implements CanActivate {
 @Controller('collections')
 @UseGuards(JwtAuthGuard, CollectionsAccessGuard)
 export class CollectionsController {
-  constructor(private readonly service: CollectionsService, private readonly plans: PlanService, private readonly acc: AccountingService) {}
+  constructor(private readonly service: CollectionsService, private readonly plans: PlanService, private readonly acc: AccountingService, private readonly contracts: ContractsService) {}
 
   private tenant(req: any): Scope { return { tenantId: String(req.user.tenantId) }; }
 
@@ -58,15 +59,30 @@ export class CollectionsController {
   @Post('customers/:id/archive') async archive(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) { return this.service.setCustomerActive(id, false, await this.scope(req)); }
   @Post('customers/:id/restore') async restore(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) { return this.service.setCustomerActive(id, true, await this.scope(req)); }
 
+  @Get('contracts') async listContracts(@Request() req: any) { return this.contracts.list(await this.scope(req)); }
+  @Post('contracts')
+  async createContract(@Body() b: ContractInput, @Request() req: any) {
+    await this.customerId(b?.customerId);
+    return this.contracts.create(b, this.user(req), await this.scope(req));
+  }
+  @Put('contracts/:id') async updateContract(@Param('id', ParseUUIDPipe) id: string, @Body() b: ContractInput, @Request() req: any) { return this.contracts.update(id, b || ({} as any), await this.scope(req)); }
+  @Post('contracts/:id/pause') async pause(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) { return this.contracts.setStatus(id, 'PAUSADO', await this.scope(req)); }
+  @Post('contracts/:id/resume') async resume(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) { return this.contracts.setStatus(id, 'ACTIVO', await this.scope(req)); }
+  @Post('contracts/:id/finish') async finish(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) { return this.contracts.setStatus(id, 'TERMINADO', await this.scope(req)); }
+
+  private customerId(id: unknown) {
+    return new ParseUUIDPipe({ exceptionFactory: () => new BadRequestException('Elige el cliente.') }).transform(id as string, { type: 'body' });
+  }
+
   @Get('receivables')
-  async receivables(@Query('status') status: string, @Query('q') q: string, @Query('customerId', new ParseUUIDPipe({ optional: true })) customerId: string, @Request() req: any) {
-    return this.service.listReceivables({ status, q, customerId }, await this.scope(req));
+  async receivables(@Query('status') status: string, @Query('q') q: string, @Query('customerId', new ParseUUIDPipe({ optional: true })) customerId: string, @Query('contractId', new ParseUUIDPipe({ optional: true })) contractId: string, @Request() req: any) {
+    return this.service.listReceivables({ status, q, customerId, contractId }, await this.scope(req));
   }
   @Get('receivables/:id') async receivable(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) { return this.service.getReceivable(id, await this.scope(req)); }
 
   @Post('receivables')
   async create(@Body() b: ReceivableInput, @Request() req: any) {
-    await new ParseUUIDPipe({ exceptionFactory: () => new BadRequestException('Elige el cliente.') }).transform(b?.customerId, { type: 'body' });
+    await this.customerId(b?.customerId);
     return this.service.createReceivable(b, this.user(req), await this.scope(req));
   }
 

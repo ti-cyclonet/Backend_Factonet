@@ -4,7 +4,8 @@ import * as request from 'supertest';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AccountingModule } from '../accounting/accounting.module';
 import { AccountingService } from '../accounting/accounting.service';
-import { addDays, todayCo } from './rules';
+import { ContractsService } from './contracts.service';
+import { addDays, addMonths, monthLabel, todayCo } from './rules';
 
 /**
  * Cobranza de empresas contra un Postgres real (no corre en la suite normal).
@@ -43,7 +44,7 @@ d('Cobranza de empresas · integración (Postgres)', () => {
       .compile();
     app = mod.createNestApplication();
     await app.init();
-    await app.get(require('typeorm').DataSource).query('TRUNCATE col_customers, col_receivables, col_payments, col_settings, acc_voucher_lines, acc_vouchers, acc_periods, acc_third_parties, acc_accounts, acc_companies CASCADE');
+    await app.get(require('typeorm').DataSource).query('TRUNCATE col_contracts, col_customers, col_receivables, col_payments, col_settings, acc_voucher_lines, acc_vouchers, acc_periods, acc_third_parties, acc_accounts, acc_companies CASCADE');
     const acc = app.get(AccountingService);
     await acc.setupCompany({ tenantId: 'tenant-a' }, { name: 'Empresa A', nit: '900111222-1' });
     await acc.setupCompany({ tenantId: 'tenant-b' }, { name: 'Empresa B', nit: '900333444-1' });
@@ -143,5 +144,93 @@ d('Cobranza de empresas · integración (Postgres)', () => {
     // Sin límites en su plan: puede crear, con su propio consecutivo y el mismo documento
     const k = (await B().post('/customers', cliente(1)).expect(201)).body.id;
     expect((await B().post('/receivables', { customerId: k, concept: 'x', amount: 10 }).expect(201)).body.number).toBe(1);
+  });
+
+  describe('contratos', () => {
+    const db = (q: string, p: any[] = []) => app.get(require('typeorm').DataSource).query(q, p);
+    const gen = () => app.get(ContractsService).generateDue();
+    const cobros = async (who: any, id: string) => (await who().get(`/receivables?status=TODOS&contractId=${id}`).expect(200)).body.sort((a: any, b: any) => a.number - b.number);
+    /** Simula que pasó el tiempo: corre el contrato n meses hacia atrás. */
+    const envejecer = (id: string, n: number) => db(`UPDATE col_contracts SET "firstDate" = $2, "nextDate" = $2 WHERE id = $1`, [id, addMonths(today, -n)]);
+    let kb: string;
+    beforeAll(async () => { kb = (await B().get('/customers')).body[0].id; });
+
+    it('valida y genera de una vez el cobro de hoy', async () => {
+      const base = { customerId: kb, concept: 'Mensualidad', amount: 50000 };
+      await B().post('/contracts', { ...base, firstDate: addDays(today, -1) }).expect(400);
+      await B().post('/contracts', { ...base, everyMonths: 5 }).expect(400);
+      await B().post('/contracts', { ...base, endDate: addDays(today, -1) }).expect(400);
+      await as('contadorFactonet:tenant-b').post('/contracts', base).expect(403);
+      await A().post('/contracts', base).expect(404);
+      const k = (await B().post('/contracts', { ...base, termDays: 8 }).expect(201)).body;
+      expect([k.number, k.status, k.generated, k.nextDate]).toEqual([1, 'ACTIVO', 1, addMonths(today, 1)]);
+      const [r] = await cobros(B, k.id);
+      expect([r.concept, r.amount, r.issueDate, r.dueDate]).toEqual([`Mensualidad · ${monthLabel(today)}`, 50000, today, addDays(today, 8)]);
+      expect(await gen()).toEqual({ generated: 0, blocked: 0 });
+    });
+
+    it('uno futuro no genera aún; lo atrasado se genera una sola vez aunque corra en paralelo', async () => {
+      const k = (await B().post('/contracts', { customerId: kb, concept: 'Arriendo', amount: 900000, firstDate: addDays(today, 5) }).expect(201)).body;
+      expect(k.generated).toBe(0);
+      await envejecer(k.id, 2);
+      await Promise.all([gen(), B().put(`/contracts/${k.id}`, { concept: 'Arriendo local', amount: 950000 }), B().put(`/contracts/${k.id}`, { concept: 'Arriendo local', amount: 950000 })]);
+      const rs = await cobros(B, k.id);
+      expect(rs.map((r: any) => r.issueDate)).toEqual([2, 1, 0].map((n) => addMonths(addMonths(today, -2), 2 - n)));
+      // Generados tarde: el plazo corre desde hoy
+      expect(rs.every((r: any) => r.dueDate === addDays(today, 30) && r.interest === 0)).toBe(true);
+      // Anular uno no hace que se vuelva a generar
+      await B().post(`/receivables/${rs[0].id}/void`, { reason: 'No aplica' }).expect(201);
+      await gen();
+      expect(await cobros(B, k.id)).toHaveLength(3);
+    });
+
+    it('la pausa no se cobra después y al terminar se detiene', async () => {
+      const k = (await B().post('/contracts', { customerId: kb, concept: 'Soporte', amount: 1000, firstDate: addDays(today, 1) }).expect(201)).body;
+      await B().post(`/contracts/${k.id}/pause`).expect(201);
+      await db(`UPDATE col_contracts SET "firstDate" = $2, "nextDate" = $2 WHERE id = $1`, [k.id, addDays(addMonths(today, -3), -1)]);
+      await gen();
+      const on = (await B().post(`/contracts/${k.id}/resume`).expect(201)).body;
+      expect([on.generated, on.nextDate > today]).toEqual([0, true]);
+      await B().post(`/customers/${kb}/archive`).expect(400);
+      expect((await B().post(`/contracts/${k.id}/finish`).expect(201)).body).toEqual(expect.objectContaining({ status: 'TERMINADO', nextDate: null }));
+      await B().post(`/contracts/${k.id}/resume`).expect(400);
+      // Con fecha de terminación: sin más cobros sigue vigente, se puede prorrogar y se cierra al pasar la fecha
+      const f = (await B().post('/contracts', { customerId: kb, concept: 'Corto', amount: 1000, endDate: addDays(today, 10) }).expect(201)).body;
+      expect([f.generated, f.status, f.nextDate]).toEqual([1, 'ACTIVO', null]);
+      const g = (await B().put(`/contracts/${f.id}`, { concept: 'Corto', amount: 2000, endDate: addDays(today, 40) }).expect(200)).body;
+      expect([g.generated, g.status, g.nextDate]).toEqual([0, 'ACTIVO', addMonths(today, 1)]);
+      await B().put(`/contracts/${f.id}`, { concept: 'Corto', amount: 2000, endDate: addDays(today, 10) }).expect(200);
+      await db(`UPDATE col_contracts SET "endDate" = $2 WHERE id = $1`, [f.id, addDays(today, -1)]);
+      await gen();
+      expect((await B().get('/contracts')).body.find((x: any) => x.id === f.id).status).toBe('TERMINADO');
+      expect(await cobros(B, f.id)).toHaveLength(1);
+    });
+
+    it('sin cupo queda detenido con el motivo y se retoma al liberarse', async () => {
+      // La empresa A tiene cupo de 4 cobros al mes y lleva 3
+      const k1 = (await A().post('/contracts', { customerId: c1, concept: 'Uno', amount: 1000 }).expect(201)).body;
+      const k2 = (await A().post('/contracts', { customerId: c1, concept: 'Dos', amount: 1000 }).expect(201)).body;
+      expect([k1.generated, k2.generated, k2.nextDate]).toEqual([1, 0, today]);
+      expect(k2.blockedReason).toMatch(/4 cobros este mes/);
+      await A().post(`/receivables/${(await cobros(A, k1.id))[0].id}/void`, { reason: 'x' }).expect(201);
+      expect(await gen()).toEqual({ generated: 1, blocked: 0 });
+      const list = (await A().get('/contracts').expect(200)).body;
+      expect(list.find((x: any) => x.id === k2.id)).toEqual(expect.objectContaining({ blockedReason: null, charges: 1, balance: 1000, customerName: 'Cliente 1' }));
+      expect((await B().get('/contracts')).body.some((x: any) => [k1.id, k2.id].includes(x.id))).toBe(false);
+      await B().post(`/contracts/${k1.id}/finish`).expect(404);
+    });
+
+    it('sin plan activo, o si Authoriza no responde, no genera', async () => {
+      const k = (await A().post('/contracts', { customerId: c1, concept: 'Espera', amount: 1000, firstDate: addDays(today, 1) }).expect(201)).body;
+      await envejecer(k.id, 1);
+      const { PlanService } = require('../accounting/plan.service');
+      const spy = jest.spyOn(app.get(PlanService) as any, 'limits');
+      for (const l of [{ active: false }, { active: true, unverified: true, charges: null }]) {
+        spy.mockResolvedValue(l);
+        expect(await gen()).toEqual({ generated: 0, blocked: 1 });
+      }
+      spy.mockRestore();
+      expect(await cobros(A, k.id)).toEqual([]);
+    });
   });
 });

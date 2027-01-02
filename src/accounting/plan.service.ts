@@ -15,6 +15,8 @@ export interface PlanLimits {
   customers: number | null;
   /** Cobros a sus clientes al mes (null = sin límite). */
   charges: number | null;
+  /** true = Authoriza no respondió: se deja trabajar, pero no se sabe qué plan tiene. */
+  unverified?: boolean;
   /** Funciones del plan (fLecturaIA, fCobranza, fConciliacion…). */
   features: Record<string, boolean>;
 }
@@ -63,7 +65,7 @@ export class PlanService {
     } catch (e: any) {
       // Authoriza caído: no bloquear a la empresa por eso; se reintenta en la siguiente consulta.
       this.logger.warn(`No se pudo consultar el plan de ${tenantId}: ${e.message}`);
-      return hit?.limits || { active: true, packageName: null, vouchers: null, received: null, customers: null, charges: null, features: {} };
+      return hit?.limits || { active: true, packageName: null, vouchers: null, received: null, customers: null, charges: null, features: {}, unverified: true };
     }
     this.cache.set(tenantId, { at: Date.now(), limits });
     return limits;

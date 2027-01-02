@@ -4,7 +4,7 @@ import { DataSource, EntityManager, In, IsNull, Repository } from 'typeorm';
 import { AccCompany } from '../accounting/entities';
 import { AccountingService, Scope } from '../accounting/accounting.service';
 import { PlanLimits, PlanService } from '../accounting/plan.service';
-import { ColCustomer, ColPayment, ColReceivable, ColSettings, PAYMENT_METHODS, PaymentMethod } from './entities';
+import { ColContract, ColCustomer, ColPayment, ColReceivable, ColSettings, PAYMENT_METHODS, PaymentMethod } from './entities';
 import { addDays, aging, applyPayment, daysBetween, interestPending, isDate, isOpen, r2, todayCo, undoPayment } from './rules';
 
 export interface CustomerInput { idType?: string; idNumber: string; name: string; email?: string | null; phone?: string | null; termDays?: number | null }
@@ -31,7 +31,7 @@ export class CollectionsService {
   ) {}
 
   /** Bloquea la empresa: cupo y consecutivo no se cruzan entre dos usuarios a la vez. */
-  private lock(m: EntityManager, companyId: string) {
+  lock(m: EntityManager, companyId: string) {
     return m.findOneOrFail(AccCompany, { where: { id: companyId }, lock: { mode: 'pessimistic_write' } });
   }
 
@@ -59,7 +59,7 @@ export class CollectionsService {
     return this.settingsRepo.save(Object.assign(s, { termDays, graceDays, lateInterestRate: r2(rate) }));
   }
 
-  private days(v: unknown, label: string): number {
+  days(v: unknown, label: string): number {
     const n = Number(v);
     if (v === '' || v === null || !Number.isInteger(n) || n < 0 || n > 365) throw new BadRequestException(`${label} debe ser un número de días entre 0 y 365.`);
     return n;
@@ -129,6 +129,8 @@ export class CollectionsService {
       if (limits) await this.assertCustomerQuota(m, c.id, limits);
       else if (await m.count(ColReceivable, { where: { companyId: c.id, customerId: id, status: In(['PENDIENTE', 'PARCIAL']) } })) {
         throw new BadRequestException(`${x.name} tiene cobros abiertos: regístrales el pago o anúlalos antes de archivarlo.`);
+      } else if (await m.count(ColContract, { where: { companyId: c.id, customerId: id, status: In(['ACTIVO', 'PAUSADO']) } })) {
+        throw new BadRequestException(`${x.name} tiene un contrato vigente: termínalo antes de archivarlo.`);
       }
       x.active = active;
       return m.save(ColCustomer, x);
@@ -145,7 +147,7 @@ export class CollectionsService {
     this.assertQuota(limits, limits.customers, await m.count(ColCustomer, { where: { companyId, active: true } }), 'LIMITE_CLIENTES', 'clientes activos');
   }
 
-  private async customer(m: EntityManager, companyId: string, id: string) {
+  async customer(m: EntityManager, companyId: string, id: string) {
     const x = await m.findOne(ColCustomer, { where: { id, companyId } });
     if (!x) throw new NotFoundException('Cliente no encontrado.');
     return x;
@@ -159,7 +161,7 @@ export class CollectionsService {
   }
 
   /** ABIERTOS (por defecto, el más vencido primero), VENCIDOS, PAGADA o ANULADA. */
-  async listReceivables(f: { status?: string; customerId?: string; q?: string }, scope: Scope) {
+  async listReceivables(f: { status?: string; customerId?: string; contractId?: string; q?: string }, scope: Scope) {
     const c = await this.acc.company(scope);
     const status = f.status || 'ABIERTOS';
     const qb = this.receivables.createQueryBuilder('r').innerJoin(ColCustomer, 'k', 'k.id = r.customerId').addSelect('k.name', 'customer_name').where('r.companyId = :c', { c: c.id });
@@ -168,6 +170,7 @@ export class CollectionsService {
     else if (status !== 'TODOS') throw new BadRequestException('Estado no válido.');
     if (status === 'VENCIDOS') qb.andWhere('r.dueDate < :today', { today: todayCo() });
     if (f.customerId) qb.andWhere('r.customerId = :k', { k: f.customerId });
+    if (f.contractId) qb.andWhere('r.contractId = :contract', { contract: f.contractId });
     const q = text(f.q, 100);
     if (q) {
       const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
@@ -203,18 +206,31 @@ export class CollectionsService {
     const limits = await this.plans.assertActive(scope.tenantId);
     return this.dataSource.transaction(async (m) => {
       await this.lock(m, c.id);
-      const k = await this.customer(m, c.id, b.customerId);
-      if (!k.active) throw new BadRequestException(`${k.name} está archivado: reactívalo para cobrarle.`);
-      if (limits.charges !== null) this.assertQuota(limits, limits.charges, await this.plans.chargesThisMonth(c.id, m), 'LIMITE_COBROS', 'cobros este mes, el cupo');
-      const s = await this.settingsOf(c.id, m);
-      const [{ next }] = await m.query('SELECT COALESCE(MAX(number), 0) + 1 AS next FROM col_receivables WHERE "companyId" = $1', [c.id]);
-      const r = await m.save(ColReceivable, m.create(ColReceivable, {
-        companyId: c.id, customerId: k.id, number: Number(next), concept, reference: text(b.reference, 60), issueDate,
-        dueDate: b.dueDate || addDays(issueDate, k.termDays ?? s.termDays), amount, balance: amount, paidAmount: 0,
-        interestAccrued: 0, interestPaid: 0, interestCalcDate: null, status: 'PENDIENTE', createdBy: user,
-      }));
+      const { r, s, k } = await this.insertReceivable(m, c.id, limits, { customerId: b.customerId, concept, reference: text(b.reference, 60), amount, issueDate, dueDate: b.dueDate, createdBy: user });
       return this.view(r, s, k.name);
     });
+  }
+
+  /**
+   * Inserta un cobro con cupo, consecutivo y vencimiento. La empresa ya debe
+   * estar bloqueada (lock). Lo usan el registro a mano y los contratos.
+   */
+  async insertReceivable(m: EntityManager, companyId: string, limits: PlanLimits, b: {
+    customerId: string; concept: string; amount: number; issueDate: string; createdBy: string; reference?: string | null;
+    dueDate?: string; termDays?: number | null; termFrom?: string; contractId?: string; contractDate?: string;
+  }) {
+    const k = await this.customer(m, companyId, b.customerId);
+    if (!k.active) throw new BadRequestException(`${k.name} está archivado: reactívalo para cobrarle.`);
+    if (limits.charges !== null) this.assertQuota(limits, limits.charges, await this.plans.chargesThisMonth(companyId, m), 'LIMITE_COBROS', 'cobros este mes, el cupo');
+    const s = await this.settingsOf(companyId, m);
+    const [{ next }] = await m.query('SELECT COALESCE(MAX(number), 0) + 1 AS next FROM col_receivables WHERE "companyId" = $1', [companyId]);
+    const r = await m.save(ColReceivable, m.create(ColReceivable, {
+      companyId, customerId: k.id, number: Number(next), concept: b.concept, reference: b.reference || null, issueDate: b.issueDate,
+      dueDate: b.dueDate || addDays(b.termFrom || b.issueDate, b.termDays ?? k.termDays ?? s.termDays), amount: b.amount, balance: b.amount, paidAmount: 0,
+      interestAccrued: 0, interestPaid: 0, interestCalcDate: null, status: 'PENDIENTE', createdBy: b.createdBy,
+      contractId: b.contractId || null, contractDate: b.contractDate || null,
+    }));
+    return { r, s, k };
   }
 
   async voidReceivable(id: string, reason: string, scope: Scope) {
@@ -235,7 +251,7 @@ export class CollectionsService {
     return r;
   }
 
-  private amount(v: unknown, label: string): number {
+  amount(v: unknown, label: string): number {
     const n = r2(Number(v));
     if (!(n > 0) || n > MAX_AMOUNT) throw new BadRequestException(`${label} debe ser mayor que cero.`);
     return n;
