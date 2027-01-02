@@ -11,6 +11,7 @@ import { InboxMailService } from './inbox/inbox-mail.service';
 import { COLLECTION_ENTITIES } from '../collections/entities';
 import { CollectionsController, CollectionsUnavailableController } from '../collections/collections.controller';
 import { CollectionsService } from '../collections/collections.service';
+import { ContractsService } from '../collections/contracts.service';
 
 /**
  * Contabilidad: la de CycloNet (administrador de FactoNet) y la de cada empresa
@@ -145,7 +146,7 @@ export class AccountingModule {
         TypeOrmModule.forFeature([...ACCOUNTING_ENTITIES, ...COLLECTION_ENTITIES]),
       ],
       controllers: [InboxController, AccountingController, CollectionsController],
-      providers: [AccountingService, PlanService, InboxService, InboxMailService, CollectionsService],
+      providers: [AccountingService, PlanService, InboxService, InboxMailService, CollectionsService, ContractsService],
     };
   }
 }

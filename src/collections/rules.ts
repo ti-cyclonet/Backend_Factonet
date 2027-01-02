@@ -84,3 +84,24 @@ export function aging(rows: { dueDate: string; balance: number }[], today: strin
   }
   return { current: r2(a.current), d30: r2(a.d30), d60: r2(a.d60), d90: r2(a.d90), more: r2(a.more) };
 }
+
+/** Fecha `months` meses después, en el mismo día; en los meses cortos, el último. */
+export function addMonths(date: string, months: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m - 1 + months + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + months, Math.min(d, last))).toISOString().slice(0, 10);
+}
+
+/**
+ * Primera fecha de cobro del contrato que cumple `ok`, contando siempre desde el
+ * primer cobro: el día 31 pasa por el 28 de febrero y vuelve al 31 en marzo.
+ */
+export function chargeDate(firstDate: string, everyMonths: number, ok: (d: string) => boolean): string {
+  for (let i = 0; ; i++) {
+    const d = addMonths(firstDate, i * everyMonths);
+    if (ok(d)) return d;
+  }
+}
+
+/** "enero de 2027" */
+export const monthLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString('es-CO', { month: 'long', year: 'numeric', timeZone: 'UTC' });

@@ -174,9 +174,14 @@ Las empresas que contratan un plan de FactoNet en Authoriza (FACTONET INICIA, PR
 
 **Prueba de integración:** `ACCOUNTING_TEST_DB=… npx jest src/accounting/empresas.int-spec.ts --testRegex int-spec`
 
-### 💵 Cobranza de las empresas (etapa 1)
+### 💵 Cobranza de las empresas 
 Módulo `src/collections` (`/api/collections`): cada empresa registra sus clientes, lo que les cobra y los pagos que recibe. Usa la misma base y la misma empresa (`acc_companies`) que la contabilidad.
 - **Acceso:** `empresaFactonet` edita y `contadorFactonet` solo consulta. CycloNet no la usa: cobra con las facturas de Authoriza.
+- **Contratos (etapa 2):** generan solos el cobro de cada periodo (1, 2, 3, 6 o 12 meses). Revisa cada hora; `COLLECTIONS_AUTO=false` lo apaga.
+  - El primer cobro no puede ser en el pasado. Los días 29 a 31 usan el último día de los meses cortos.
+  - Un índice único por contrato y fecha impide generar dos veces el mismo cobro, aunque se anule.
+  - Si se generó tarde, el plazo corre desde el día en que se generó. Lo que estuvo en pausa no se cobra.
+  - Sin cupo, el contrato queda detenido con el motivo y se reintenta. Sin plan activo, o si Authoriza no responde, no genera.
 - **Cupos del plan:** `nClientesCobro` (clientes activos; archivar uno libera su cupo) y `nCobrosMes` (cobros creados en el mes, sin los anulados). Si el plan no trae la variable, no hay límite.
 - **Mora:** interés simple diario (tasa mensual / 30) sobre el capital, desde el vencimiento más los días de gracia. Por defecto es 0 %. El pago cubre primero la mora.
 - **Correcciones:** se anula el último pago (el cobro queda como estaba) o un cobro sin pagos, siempre con motivo. Nada se borra.

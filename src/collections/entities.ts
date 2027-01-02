@@ -51,6 +51,8 @@ export type ReceivableStatus = 'PENDIENTE' | 'PARCIAL' | 'PAGADA' | 'ANULADA';
 @Index(['companyId', 'number'], { unique: true })
 @Index(['companyId', 'status'])
 @Index(['companyId', 'customerId'])
+// Un contrato no genera dos veces el mismo cobro, ni siquiera si el primero se anuló
+@Index(['contractId', 'contractDate'], { unique: true, where: '"contractId" IS NOT NULL' })
 export class ColReceivable {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -104,6 +106,13 @@ export class ColReceivable {
   @Column({ type: 'varchar', length: 300, nullable: true })
   voidReason: string | null;
 
+  /** Contrato que lo generó y fecha programada (null = creado a mano). */
+  @Column({ type: 'uuid', nullable: true })
+  contractId: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  contractDate: string | null;
+
   @Column({ type: 'varchar', length: 255 })
   createdBy: string;
 
@@ -112,6 +121,66 @@ export class ColReceivable {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
+}
+
+export type ContractStatus = 'ACTIVO' | 'PAUSADO' | 'TERMINADO';
+
+/** Acuerdo con un cliente que genera un cobro cada cierto número de meses. */
+@Entity('col_contracts')
+@Index(['companyId', 'number'], { unique: true })
+@Index(['status', 'nextDate'])
+export class ColContract {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ type: 'uuid' })
+  companyId: string;
+
+  @Column({ type: 'uuid' })
+  customerId: string;
+
+  /** Consecutivo por empresa. */
+  @Column({ type: 'integer' })
+  number: number;
+
+  @Column({ type: 'varchar', length: 250 })
+  concept: string;
+
+  @Column(money)
+  amount: number;
+
+  /** Cada cuántos meses se cobra: 1, 2, 3, 6 o 12. */
+  @Column({ type: 'smallint', default: 1 })
+  everyMonths: number;
+
+  /** Fecha del primer cobro; su día es el día de cobro. */
+  @Column({ type: 'date' })
+  firstDate: string;
+
+  /** No se generan cobros después de esta fecha (null = indefinido). */
+  @Column({ type: 'date', nullable: true })
+  endDate: string | null;
+
+  /** Plazo propio en días; null = el del cliente o el de la configuración. */
+  @Column({ type: 'smallint', nullable: true })
+  termDays: number | null;
+
+  @Column({ type: 'varchar', length: 10, default: 'ACTIVO' })
+  status: ContractStatus;
+
+  /** Próximo cobro por generar (null si ya no le quedan). */
+  @Column({ type: 'date', nullable: true })
+  nextDate: string | null;
+
+  /** Por qué no se pudo generar el cobro que tocaba. */
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  blockedReason: string | null;
+
+  @Column({ type: 'varchar', length: 255 })
+  createdBy: string;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
 }
 
 export const PAYMENT_METHODS = ['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'TARJETA', 'OTRO'] as const;
@@ -199,4 +268,4 @@ export class ColSettings {
   graceDays: number;
 }
 
-export const COLLECTION_ENTITIES = [ColCustomer, ColReceivable, ColPayment, ColSettings];
+export const COLLECTION_ENTITIES = [ColCustomer, ColContract, ColReceivable, ColPayment, ColSettings];
